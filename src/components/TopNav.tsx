@@ -9,6 +9,7 @@ const LINKS: { href: string; label: string; optional?: boolean }[] = [
   { href: "/create", label: "Generate" },
   { href: "/improve", label: "Improve" },
   { href: "/history", label: "History" },
+  { href: "/commitments", label: "Commitments" },
   { href: "/settings", label: "Settings" },
   { href: "/workflow", label: "Workflow" },
   { href: "/claude-code", label: "Claude Work" },

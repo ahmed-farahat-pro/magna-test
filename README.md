@@ -30,6 +30,7 @@ an API key.
 | 9 | **Token & cost tracking** *(bonus)* | Per-piece model, tokens & USD cost — shown in History and rolled up per user in the admin. |
 | 10 | **Abuse hardening** | Client double-click guard on every AI button + a server per-session one-in-flight-AI-call lock. |
 | 11 | **Self-running landing demo** *(bonus)* | An automated tour of the whole app on the landing page. |
+| 12 | **Daily commitments board** | `/commitments` — the team picks their name, lists today's tasks, and one click emails the list to the leads over SMTP. Nothing is stored. |
 
 ---
 
@@ -81,6 +82,25 @@ Variables** for production.
 | `OPENAI_IMAGE_MODEL` | *(optional)* pin a specific image model, tried before the fallback chain |
 | `UPSTASH_REDIS_REST_URL` | *(optional)* durable, multi-instance rate limiting — falls back to in-memory if unset |
 | `UPSTASH_REDIS_REST_TOKEN` | *(optional)* paired with the URL above |
+
+**Daily commitments board (`/commitments`)** — the mailbox the tasks are *sent
+from*, and the inboxes they're *sent to*:
+
+| Variable | Purpose |
+|----------|---------|
+| `SMTP_HOST` | SMTP server of the sending mailbox, e.g. `smtp.gmail.com` |
+| `SMTP_PORT` | `465` (implicit TLS) or `587` (STARTTLS) — defaults to `465` |
+| `SMTP_USER` | The sending mailbox, e.g. `tech@your-domain.com` |
+| `SMTP_PASS` | Its password — an **App Password** for Gmail/Workspace, not the login password |
+| `MAIL_FROM` | *(optional)* envelope sender with a display name; defaults to `SMTP_USER` |
+| `SMTP_SECURE` | *(optional)* `true`/`false` override for the port-based TLS default |
+| `COMMITMENTS_TO` | Comma-separated inboxes that receive every submission |
+| `COMMITMENTS_MEMBERS` | *(optional)* the roster, comma-separated, in display order |
+| `COMMITMENTS_TIMEZONE` | *(optional)* IANA zone for the date shown and mailed; defaults to `Africa/Cairo` |
+
+`GET /api/health` reports `env.smtp` and a `commitments` block with the roster and
+recipient **counts** (never the addresses), so the config is verifiable from the
+browser without publishing anyone's inbox.
 
 ---
 
@@ -200,6 +220,7 @@ signed-in account cookie; `admin` = the admin cookie; `IP` = IP-rate-limited;
 | `GET` | `/api/admin/video` | Read the landing-video setting | admin |
 | `POST` | `/api/admin/video` | Set / clear the landing video | admin |
 | `GET` | `/api/video` | Public landing-video embed | public |
+| `POST` | `/api/commitments` | Email a member's daily task list to the leads | public · IP · roster |
 | `POST` | `/api/track/visit` | Count one anonymous visit (dedup) | session |
 | `GET` | `/api/health` | Readiness probe | public |
 | `GET` | `/api/img?p=` | Stream a private Blob image | capability |
@@ -425,6 +446,58 @@ Returns `{ "videoId": "dQw4…" | null, "embedUrl": "https://www.youtube.com/emb
 
 ---
 
+## Daily commitments
+
+A standing page at **`/commitments`** for the team's daily check-in: pick your
+name, list today's tasks, send. The submission is emailed to the fixed
+`COMMITMENTS_TO` inboxes and **nothing is persisted** — the mail is the record,
+so there is no schema change and no data to manage. The chosen name is kept in
+`localStorage`, so the daily habit is: open the page, type the tasks, send.
+
+### `POST /api/commitments` — email one member's task list
+
+```jsonc
+// request
+{
+  "member": "Karim",                 // must match the roster (case-insensitive)
+  "tasks": ["Finish the payments screen", "Review the OTP fix"],
+  "note": "Blocked on the Neon migration"   // optional, ≤ 1000 chars
+}
+
+// 200
+{
+  "sent": true,
+  "member": "Karim",                 // canonical roster spelling
+  "tasks": 2,
+  "recipients": ["ahm•••@gmail.com", "kar•••@gmail.com"],  // masked
+  "submittedAt": "2026-08-19T22:10:13.459Z"
+}
+```
+
+Blank task rows are dropped before validation, so the form's always-ready empty
+row never fails a submit. Errors use the standard envelope: `VALIDATION_ERROR`
+for an empty list or a name that isn't on the roster, `CONFIG_ERROR` when SMTP or
+`COMMITMENTS_TO` is unset, `UPSTREAM_EMAIL_ERROR` when the mail server rejects
+the message, `RATE_LIMITED` past the limits below.
+
+**Why it can't be turned into a spam relay.** The endpoint is public — the team
+shouldn't need accounts for a daily habit — so the abuse surface is closed off
+deliberately:
+
+- Recipients come **only** from `COMMITMENTS_TO`; no address in the request body
+  is ever honoured, so the endpoint can't be pointed at a third party.
+- The sender must be **on the roster**, and the roster's own spelling is what
+  goes in the mail — a submitter can't choose their display name.
+- Every user-supplied string is **HTML-escaped** before it reaches the HTML part.
+- Two rate limits, both applied **after** validation so a typo never eats
+  someone's budget: **5 per 5 min per person** (keyed by roster name, not by IP —
+  the whole team is usually behind one office NAT and an IP-keyed limit would
+  have them locking each other out at standup) and **20 per 5 min per IP** as the
+  anti-flood backstop.
+- Bodies over 32 KB are rejected on `Content-Length` before parsing.
+
+---
+
 ## Activity tracking
 
 ### `POST /api/track/visit` — count one anonymous visit
@@ -498,10 +571,13 @@ src/
     page.tsx         landing + self-running demo
     create/          the generator
     improve/ history/ settings/ architecture/
-  components/*       Generator, Improver, History, AutoDemo, Architecture, …
+    commitments/     the team's daily task board
+  components/*       Generator, Improver, History, AutoDemo, CommitmentsBoard, …
   lib/
     ai/*             generate · image · improve · errors · config
     db · session · validation · http · rateLimit · blob · export · brandVoice
+    commitments      roster · recipients · email rendering
+    mailer           nodemailer SMTP transport
   middleware.ts      mints the signed session cookie
 prisma/schema.prisma single Generation model (content + improvements + image fields)
 ```

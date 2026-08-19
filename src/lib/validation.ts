@@ -165,6 +165,22 @@ export const enforceSchema = z.object({
 });
 export type EnforceInput = z.infer<typeof enforceSchema>;
 
+// ── Daily commitments ────────────────────────────────────────────────────────
+// Blank rows are stripped before the length rules run, so a trailing empty task
+// input (the one the form always leaves ready) never fails the submit.
+export const commitmentSchema = z.object({
+  member: z.string().trim().min(1, "Pick who you are first.").max(60),
+  tasks: z
+    .array(z.string().max(300, "Keep each task under 300 characters."))
+    .max(30, "That's a lot of tasks — keep it to 20 or fewer.")
+    .transform((rows) => rows.map((t) => t.trim()).filter(Boolean))
+    .refine((rows) => rows.length > 0, "Add at least one task before sending.")
+    .refine((rows) => rows.length <= 20, "Keep it to 20 tasks or fewer."),
+  note: z.string().trim().max(1000, "Keep the note under 1,000 characters.").optional(),
+});
+
+export type CommitmentInput = z.infer<typeof commitmentSchema>;
+
 // ── History ──────────────────────────────────────────────────────────────────
 export const historyQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

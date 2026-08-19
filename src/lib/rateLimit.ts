@@ -14,6 +14,13 @@ const LIMITS = {
   // Auth is keyed by client IP (not session) so it can't be bypassed by dropping
   // the cookie — throttles password brute-force / credential-stuffing.
   auth: { max: 10, window: "60 s" as const, windowMs: 60_000 },
+  // Commitments send real email to fixed inboxes, so the endpoint gets two
+  // limits. Per PERSON — not per IP: the whole team is usually behind one office
+  // NAT, and an IP-keyed limit would have them locking each other out at standup.
+  commitments: { max: 5, window: "300 s" as const, windowMs: 300_000 },
+  // Per IP, as the anti-flood backstop: high enough that six people submitting
+  // at once never see it, low enough that one host can't hammer the mailbox.
+  commitmentsIp: { max: 20, window: "300 s" as const, windowMs: 300_000 },
 } as const;
 
 type BucketKey = keyof typeof LIMITS;
@@ -47,6 +54,22 @@ function getLimiters(): Record<BucketKey, Ratelimit> | null {
         redis,
         limiter: Ratelimit.slidingWindow(LIMITS.auth.max, LIMITS.auth.window),
         prefix: "rl:auth",
+      }),
+      commitments: new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(
+          LIMITS.commitments.max,
+          LIMITS.commitments.window,
+        ),
+        prefix: "rl:commitments",
+      }),
+      commitmentsIp: new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(
+          LIMITS.commitmentsIp.max,
+          LIMITS.commitmentsIp.window,
+        ),
+        prefix: "rl:commitments-ip",
       }),
     };
   } catch {
